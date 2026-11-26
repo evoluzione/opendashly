@@ -166,7 +166,7 @@ func Build(ctx context.Context) (*App, error) {
 		Repo:              authRepo,
 		UserCache:         auth.NewUserCache(time.Minute),
 		TenantID:          "default",
-		AllowlistPaths:    []string{"/healthz", "/api/auth/login"},
+		AllowlistPaths:    []string{"/healthz", "/api/auth/login", "/api/openapi.json", "/docs"},
 		SessionDuration:   24 * time.Hour,
 		UserLookupTimeout: time.Duration(config.Auto().AuthUserLookupTimeoutMS) * time.Millisecond,
 	})

@@ -37,6 +37,7 @@ docker compose up --build
 | ----------- | --------------------- |
 | Dashboard   | http://localhost:5173 |
 | Backend API | http://localhost:8080 |
+| API docs    | http://localhost:8080/docs |
 | OTLP HTTP   | http://localhost:4318 |
 | OTLP gRPC   | grpc://localhost:4317 |
 | ClickHouse  | http://localhost:8123 |
@@ -66,6 +67,38 @@ Other flags: `--services`, `--error-rate`, `--hot-rate`, `--no-metrics`, `--no-t
 ## Diagnosis
 
 Ask in Italian or English, e.g. `checkout-service ultime 2 ore`, `p95 di /checkout`, or paste a trace ID. It compares against the previous window and reports error rate, latency regressions, error hotspots and where failures start. Runs inside the backend, no external service. Test corpora live in `backend/internal/application/diagnosis/testdata/`.
+
+## API
+
+Everything the dashboard does goes through a JSON API on the backend. Browse it at `/docs` (Scalar) or grab the OpenAPI spec from `/api/openapi.json` for Postman, Insomnia or a client generator. Both are public; every other route needs a session.
+
+Log in once to get the `oteldash_session` cookie (valid 24h), then send it with each call:
+
+```bash
+curl -c cookies.txt -X POST http://localhost:8080/api/auth/login \
+  -H "Content-Type: application/json" -d '{"username":"api","password":"..."}'
+```
+
+```bash
+curl -b cookies.txt http://localhost:8080/api/services
+```
+
+Search logs and traces:
+
+```bash
+curl -b cookies.txt -X POST http://localhost:8080/api/query/run \
+  -H "Content-Type: application/json" -d '{
+  "signals": ["logs"],
+  "timeRange": { "from": "2026-01-01T10:00:00Z", "to": "2026-01-01T11:00:00Z" },
+  "filterList": [
+    { "key": "service.name", "operator": "=", "value": "checkout-service" },
+    { "key": "severity", "operator": "=", "value": "ERROR" }
+  ],
+  "limit": 50, "page": 1
+}'
+```
+
+Use a dedicated non-admin user that has already changed its first-login password: until then every call except the password change is rejected.
 
 ## Claude (MCP)
 

@@ -1,0 +1,380 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Opendashly API",
+    "version": "1",
+    "description": "HTTP API behind the Opendashly dashboard. Authenticate with `POST /api/auth/login`: it sets the `oteldash_session` cookie (valid 24h), which every other call must send. Routes under `/api/admin` and `/api/users` require the admin role."
+  },
+  "servers": [{ "url": "/" }],
+  "security": [{ "cookieAuth": [] }],
+  "tags": [
+    { "name": "auth" },
+    { "name": "query", "description": "Search logs and traces." },
+    { "name": "traces" },
+    { "name": "services" },
+    { "name": "status" },
+    { "name": "dashboard" },
+    { "name": "assistant", "description": "Built-in diagnosis assistant." },
+    { "name": "users", "description": "Admin only." },
+    { "name": "admin", "description": "Admin only." }
+  ],
+  "paths": {
+    "/healthz": {
+      "get": {
+        "tags": ["status"], "summary": "Liveness probe", "security": [],
+        "responses": { "200": { "description": "Up" } }
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "tags": ["auth"], "summary": "Log in and receive the session cookie", "security": [],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoginRequest" } } } },
+        "responses": {
+          "200": {
+            "description": "Logged in. Sets the `oteldash_session` cookie.",
+            "headers": { "Set-Cookie": { "schema": { "type": "string" } } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Session" } } }
+          },
+          "400": { "description": "Malformed body" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/auth/logout": {
+      "post": { "tags": ["auth"], "summary": "Clear the session cookie", "responses": { "204": { "description": "Logged out" } } }
+    },
+    "/api/auth/session": {
+      "get": {
+        "tags": ["auth"], "summary": "Current user",
+        "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Session" } } } }, "401": { "$ref": "#/components/responses/Unauthorized" } }
+      }
+    },
+    "/api/auth/change-password": {
+      "post": {
+        "tags": ["auth"], "summary": "Change own password",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["currentPassword", "newPassword"],
+          "properties": { "currentPassword": { "type": "string" }, "newPassword": { "type": "string" } }
+        } } } },
+        "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Session" } } } }, "400": { "$ref": "#/components/responses/Error" }, "401": { "$ref": "#/components/responses/Unauthorized" } }
+      }
+    },
+    "/api/auth/first-login-change-password": {
+      "post": {
+        "tags": ["auth"], "summary": "Set a new password on first login",
+        "description": "Only allowed while `mustChangePassword` is true. Until then every other API call is rejected.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["newPassword"], "properties": { "newPassword": { "type": "string" } }
+        } } } },
+        "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Session" } } } }, "400": { "$ref": "#/components/responses/Error" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "description": "Password change not required" } }
+      }
+    },
+
+    "/api/query/run": {
+      "post": {
+        "tags": ["query"], "summary": "Search logs and/or traces in a time window",
+        "requestBody": { "required": true, "content": { "application/json": {
+          "schema": { "$ref": "#/components/schemas/QueryRequest" },
+          "example": {
+            "signals": ["logs"],
+            "timeRange": { "from": "2026-01-01T10:00:00Z", "to": "2026-01-01T11:00:00Z" },
+            "filterList": [
+              { "key": "service.name", "operator": "=", "value": "checkout-service", "connector": "AND" },
+              { "key": "severity", "operator": "=", "value": "ERROR", "connector": "AND" }
+            ],
+            "limit": 50, "page": 1
+          }
+        } } },
+        "responses": {
+          "200": { "description": "OK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/QueryResult" } } } },
+          "400": { "description": "Malformed body" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "503": { "$ref": "#/components/responses/Error" },
+          "504": { "description": "Query timed out: narrow the time range or filters" }
+        }
+      }
+    },
+    "/api/query/smart": {
+      "post": {
+        "tags": ["query"], "summary": "Turn a natural-language prompt into query filters",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["prompt"],
+          "properties": { "prompt": { "type": "string" }, "contextType": { "type": "string", "enum": ["logs", "traces", "auto"] } }
+        } } } },
+        "responses": { "200": { "$ref": "#/components/responses/Object" }, "400": { "description": "Malformed body" } }
+      }
+    },
+    "/api/query/attributes": {
+      "get": {
+        "tags": ["query"], "summary": "Attribute keys usable as filter keys",
+        "parameters": [{ "name": "q", "in": "query", "description": "Substring to match", "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "string" } } } } }, "504": { "description": "Timed out" } }
+      }
+    },
+    "/api/queries": {
+      "get": {
+        "tags": ["query"], "summary": "List saved queries",
+        "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": {
+          "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/SavedQuery" } } }
+        } } } } }
+      },
+      "post": {
+        "tags": ["query"], "summary": "Save a query",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["name", "request"],
+          "properties": { "name": { "type": "string" }, "description": { "type": "string" }, "request": { "$ref": "#/components/schemas/QueryRequest" } }
+        } } } },
+        "responses": { "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SavedQuery" } } } }, "400": { "description": "Malformed body or missing name" } }
+      }
+    },
+    "/api/queries/{queryId}": {
+      "parameters": [{ "$ref": "#/components/parameters/QueryId" }],
+      "get": {
+        "tags": ["query"], "summary": "Get a saved query",
+        "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SavedQuery" } } } }, "404": { "description": "Not found" } }
+      },
+      "delete": { "tags": ["query"], "summary": "Delete a saved query", "responses": { "204": { "description": "Deleted" } } }
+    },
+    "/api/queries/{queryId}/run": {
+      "parameters": [{ "$ref": "#/components/parameters/QueryId" }],
+      "post": {
+        "tags": ["query"], "summary": "Run a saved query",
+        "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/QueryResult" } } } }, "404": { "description": "Not found" }, "504": { "description": "Timed out" } }
+      }
+    },
+
+    "/api/traces/{traceId}/spans": {
+      "parameters": [{ "$ref": "#/components/parameters/TraceId" }],
+      "get": { "tags": ["traces"], "summary": "All spans of a trace", "responses": { "200": { "$ref": "#/components/responses/Object" }, "400": { "description": "Missing trace ID" } } }
+    },
+    "/api/traces/{traceId}/related": {
+      "parameters": [{ "$ref": "#/components/parameters/TraceId" }],
+      "get": { "tags": ["traces"], "summary": "Logs and spans correlated with a trace", "responses": { "200": { "$ref": "#/components/responses/Object" }, "400": { "description": "Missing trace ID" } } }
+    },
+    "/api/services": {
+      "get": {
+        "tags": ["services"], "summary": "Service names that sent telemetry",
+        "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": {
+          "type": "object", "properties": { "services": { "type": "array", "items": { "type": "string" } } }
+        } } } }, "504": { "description": "Timed out" } }
+      }
+    },
+
+    "/api/status/summary": {
+      "get": { "tags": ["status"], "summary": "Ingestion and storage summary", "responses": { "200": { "$ref": "#/components/responses/Object" } } }
+    },
+    "/api/status/runtime": {
+      "get": { "tags": ["status"], "summary": "Backend runtime details", "responses": { "200": { "$ref": "#/components/responses/Object" } } }
+    },
+    "/api/dashboard/metrics": {
+      "post": {
+        "tags": ["dashboard"], "summary": "Dashboard metrics for a time window",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["from", "to"],
+          "properties": { "from": { "type": "string", "format": "date-time" }, "to": { "type": "string", "format": "date-time" }, "serviceName": { "type": "string" } }
+        } } } },
+        "responses": { "200": { "$ref": "#/components/responses/Object" }, "400": { "description": "Malformed body or time range" } }
+      }
+    },
+    "/api/dashboard/settings": {
+      "get": { "tags": ["dashboard"], "summary": "Dashboard settings", "responses": { "200": { "$ref": "#/components/responses/Object" } } }
+    },
+    "/api/workspace/settings": {
+      "get": { "tags": ["dashboard"], "summary": "Workspace settings", "responses": { "200": { "$ref": "#/components/responses/Object" } } }
+    },
+
+    "/api/ai/assistant/chat": {
+      "post": {
+        "tags": ["assistant"], "summary": "Ask the diagnosis assistant",
+        "description": "Prompt in Italian or English, e.g. `checkout-service ultime 2 ore` or a trace ID. No external LLM is involved.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["prompt"],
+          "properties": {
+            "prompt": { "type": "string" },
+            "locale": { "type": "string", "examples": ["it", "en"] },
+            "timeZone": { "type": "string", "examples": ["Europe/Rome"] },
+            "context": { "type": "object", "description": "Conversation context returned by the previous answer." }
+          }
+        } } } },
+        "responses": { "200": { "$ref": "#/components/responses/Object" }, "400": { "description": "Malformed body" } }
+      }
+    },
+    "/api/ai/assistant/session": {
+      "get": {
+        "tags": ["assistant"], "summary": "Load the stored conversation",
+        "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssistantSession" } } } } }
+      },
+      "put": {
+        "tags": ["assistant"], "summary": "Replace the stored conversation",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssistantSession" } } } },
+        "responses": { "204": { "description": "Saved" }, "400": { "description": "Malformed body" } }
+      },
+      "delete": { "tags": ["assistant"], "summary": "Clear the stored conversation", "responses": { "204": { "description": "Cleared" } } }
+    },
+
+    "/api/users": {
+      "get": {
+        "tags": ["users"], "summary": "List users",
+        "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/User" } } } } }, "403": { "$ref": "#/components/responses/Forbidden" } }
+      },
+      "post": {
+        "tags": ["users"], "summary": "Create a user",
+        "description": "The new user must change the password at first login.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["username", "password", "role"],
+          "properties": { "username": { "type": "string" }, "password": { "type": "string" }, "role": { "type": "string", "enum": ["admin", "user"] } }
+        } } } },
+        "responses": { "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/User" } } } }, "400": { "description": "Invalid input" }, "403": { "$ref": "#/components/responses/Forbidden" }, "409": { "description": "Username taken" } }
+      }
+    },
+
+    "/api/admin/dashboard/settings": {
+      "get": { "tags": ["admin"], "summary": "Dashboard settings", "responses": { "200": { "$ref": "#/components/responses/Object" } } },
+      "put": {
+        "tags": ["admin"], "summary": "Update dashboard settings",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object" } } } },
+        "responses": { "200": { "$ref": "#/components/responses/Object" }, "400": { "description": "Malformed body" }, "403": { "$ref": "#/components/responses/Forbidden" } }
+      }
+    },
+    "/api/admin/workspace/settings": {
+      "put": {
+        "tags": ["admin"], "summary": "Update workspace settings",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object" } } } },
+        "responses": { "200": { "$ref": "#/components/responses/Object" }, "400": { "description": "Malformed body" }, "403": { "$ref": "#/components/responses/Forbidden" } }
+      }
+    },
+    "/api/admin/retention/settings": {
+      "get": {
+        "tags": ["admin"], "summary": "Retention per signal",
+        "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": {
+          "type": "object", "properties": { "settings": { "type": "array", "items": {
+            "type": "object",
+            "properties": { "signalType": { "type": "string" }, "retentionDays": { "type": "integer" }, "maxRetentionDays": { "type": "integer" } }
+          } } }
+        } } } }, "403": { "$ref": "#/components/responses/Forbidden" } }
+      },
+      "put": {
+        "tags": ["admin"], "summary": "Set retention for one signal",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["signalType", "retentionDays"],
+          "properties": { "signalType": { "type": "string", "examples": ["logs", "traces"] }, "retentionDays": { "type": "integer", "minimum": 1 } }
+        } } } },
+        "responses": { "204": { "description": "Saved" }, "400": { "description": "Invalid signal or days out of range" }, "403": { "$ref": "#/components/responses/Forbidden" } }
+      }
+    },
+    "/api/admin/retention/cleanup": {
+      "post": {
+        "tags": ["admin"], "summary": "Delete data now",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["signalTypes"],
+          "properties": { "signalTypes": { "type": "array", "items": { "type": "string" } }, "serviceName": { "type": "string", "description": "Limit to one service" } }
+        } } } },
+        "responses": { "200": { "$ref": "#/components/responses/Object" }, "400": { "description": "Invalid input" }, "403": { "$ref": "#/components/responses/Forbidden" } }
+      }
+    },
+    "/api/admin/retention/jobs": {
+      "get": {
+        "tags": ["admin"], "summary": "Cleanup job history",
+        "parameters": [
+          { "name": "limit", "in": "query", "schema": { "type": "integer" } },
+          { "name": "all", "in": "query", "description": "`1` to include every job", "schema": { "type": "string", "enum": ["1"] } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/Object" }, "403": { "$ref": "#/components/responses/Forbidden" } }
+      }
+    },
+    "/api/admin/retention/emergency": {
+      "get": { "tags": ["admin"], "summary": "Emergency cleanup state", "responses": { "200": { "$ref": "#/components/responses/Object" }, "403": { "$ref": "#/components/responses/Forbidden" } } },
+      "put": {
+        "tags": ["admin"], "summary": "Enable or disable emergency cleanup",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["enabled"], "properties": { "enabled": { "type": "boolean" } }
+        } } } },
+        "responses": { "200": { "$ref": "#/components/responses/Object" }, "400": { "description": "Malformed body" }, "403": { "$ref": "#/components/responses/Forbidden" } }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "cookieAuth": { "type": "apiKey", "in": "cookie", "name": "oteldash_session", "description": "Set by `POST /api/auth/login`." }
+    },
+    "parameters": {
+      "QueryId": { "name": "queryId", "in": "path", "required": true, "schema": { "type": "string" } },
+      "TraceId": { "name": "traceId", "in": "path", "required": true, "schema": { "type": "string" } }
+    },
+    "responses": {
+      "Object": { "description": "OK", "content": { "application/json": { "schema": { "type": "object" } } } },
+      "Error": { "description": "Error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "Unauthorized": { "description": "Missing or expired session" },
+      "Forbidden": { "description": "Admin role required" }
+    },
+    "schemas": {
+      "Error": { "type": "object", "properties": { "error": { "type": "string" } } },
+      "LoginRequest": {
+        "type": "object", "required": ["username", "password"],
+        "properties": { "username": { "type": "string" }, "password": { "type": "string" } }
+      },
+      "User": {
+        "type": "object",
+        "properties": { "id": { "type": "string" }, "username": { "type": "string" }, "role": { "type": "string", "enum": ["admin", "user"] }, "isDisabled": { "type": "boolean" } }
+      },
+      "Session": {
+        "type": "object",
+        "properties": { "user": { "$ref": "#/components/schemas/User" }, "mustChangePassword": { "type": "boolean" } }
+      },
+      "Filter": {
+        "type": "object", "required": ["key", "operator", "value"],
+        "properties": {
+          "key": { "type": "string", "description": "service.name, trace_id, span_name, severity (TRACE/DEBUG/INFO/WARN/ERROR/FATAL), body, duration_ms, trace_error_scope, or any OTel attribute key." },
+          "operator": { "type": "string", "enum": ["=", "!=", ">", "<", ">=", "<=", "contains"] },
+          "value": { "type": "string" },
+          "connector": { "type": "string", "enum": ["AND", "OR"], "default": "AND" }
+        }
+      },
+      "QueryRequest": {
+        "type": "object", "required": ["signals", "timeRange"],
+        "properties": {
+          "signals": { "type": "array", "items": { "type": "string", "enum": ["logs", "traces"] } },
+          "timeRange": {
+            "type": "object", "required": ["from", "to"],
+            "properties": { "from": { "type": "string", "format": "date-time" }, "to": { "type": "string", "format": "date-time" } }
+          },
+          "filterList": { "type": "array", "items": { "$ref": "#/components/schemas/Filter" } },
+          "page": { "type": "integer", "minimum": 1, "default": 1 },
+          "limit": { "type": "integer", "description": "Rows per signal" },
+          "orderBy": { "type": "string" },
+          "logsCursor": { "type": "string", "description": "`pagination.logs.nextCursor` from the previous page" },
+          "tracesCursor": { "type": "string", "description": "`pagination.traces.nextCursor` from the previous page" }
+        }
+      },
+      "Pagination": {
+        "type": "object",
+        "properties": {
+          "page": { "type": "integer" }, "limit": { "type": "integer" }, "total": { "type": "integer" },
+          "totalPages": { "type": "integer" }, "hasNext": { "type": "boolean" }, "nextCursor": { "type": "string" }
+        }
+      },
+      "QueryResult": {
+        "type": "object",
+        "properties": {
+          "runId": { "type": "string" },
+          "status": { "type": "string" },
+          "summary": { "type": "object", "properties": { "logCount": { "type": "integer" }, "traceCount": { "type": "integer" } } },
+          "pagination": { "type": "object", "properties": { "logs": { "$ref": "#/components/schemas/Pagination" }, "traces": { "$ref": "#/components/schemas/Pagination" } } },
+          "results": { "type": "object", "properties": { "logs": { "type": "array", "items": { "type": "object" } }, "traces": { "type": "array", "items": { "type": "object" } } } },
+          "signalErrors": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Per-signal error when one signal failed and the other succeeded" }
+        }
+      },
+      "SavedQuery": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" }, "name": { "type": "string" }, "description": { "type": "string" },
+          "request": { "$ref": "#/components/schemas/QueryRequest" }, "createdAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "AssistantSession": {
+        "type": "object", "properties": { "messages": { "type": "array", "items": { "type": "object" } } }
+      }
+    }
+  }
+}

@@ -12,6 +12,7 @@ import (
 	"opendashly/backend/internal/application/status"
 	"opendashly/backend/internal/application/workspace"
 	"opendashly/backend/internal/infrastructure/config"
+	"opendashly/backend/internal/interfaces/http/docs"
 	handlers "opendashly/backend/internal/interfaces/http/handlers"
 
 	"github.com/go-chi/chi/v5"
@@ -67,6 +68,8 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
+	r.Get("/api/openapi.json", docs.Spec)
+	r.Get("/docs", docs.Page)
 
 	routeHandlers := buildRouteHandlers(cfg)
 	registerAPIRoutes(r, cfg, routeHandlers)
